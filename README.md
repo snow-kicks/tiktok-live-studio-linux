@@ -156,9 +156,85 @@ Developed and tested on Fedora 44 with GNOME on Wayland. The AppImage runs on ot
 
 Yes. Clear **Drive OBS automatically** and the app shows the RTMP server and stream key for each LIVE, so any streaming software that supports custom RTMP can use them. Scene setup and avatars require OBS.
 
+### Can I run a LIVE from a server without a GUI?
+
+Yes. Export your session cookies locally with `npx electron scripts/export-session.js`, copy the JSON file to your server, and run `node scripts/headless.js --cookies <path>`. Only Node.js 18+ is needed on the server — no Electron, no desktop environment. See [Headless mode](#headless-mode-server-without-gui).
+
 ### Can I go LIVE without showing my face?
 
 Yes. **Avatar instead of webcam** replaces your camera with an animated character. See [Avatars](#avatars).
+
+## Headless mode (server without GUI)
+
+Run a TikTok LIVE from a remote server or VPS that has no desktop environment. The workflow is:
+
+1. **Export your session** on a local machine (the one where you log in to TikTok):
+
+   ```sh
+   npx electron scripts/export-session.js
+   ```
+
+   This opens the app, checks for an existing TikTok session (or opens the login page if needed), and saves the cookies to `~/.config/LIVE Studio for Linux/session-cookies.json`. You can pass a custom output path as the first argument:
+
+   ```sh
+   npx electron scripts/export-session.js ~/my-session.json
+   ```
+
+   The file is saved with `0600` permissions (owner-only read/write).
+
+2. **Copy the cookie file to your server**:
+
+   ```sh
+   scp ~/.config/LIVE\ Studio\ for\ Linux/session-cookies.json user@server:~/session-cookies.json
+   ```
+
+3. **Run the LIVE from the server** — only Node.js 18+ is needed, no Electron or GUI:
+
+   ```sh
+   node scripts/headless.js --cookies ~/session-cookies.json --title "My LIVE"
+   ```
+
+   The script detects your account's regional webcast host, creates the LIVE room, and prints the **RTMP server and stream key**. Point OBS, FFmpeg, or any streaming tool at that URL. The script keeps the 5-second heartbeat running. Press **Ctrl+C** to end the LIVE cleanly.
+
+### Headless options
+
+| Option | Description |
+|---|---|
+| `-c`, `--cookies <path>` | Path to the exported cookie file (required) |
+| `-t`, `--title <text>` | LIVE title (default: `LIVE`) |
+| `--hashtag <id>` | Hashtag/topic ID |
+| `--game <id>` | Game tag ID |
+| `--horizontal` | Horizontal (16:9) instead of vertical (9:16) |
+| `--webcast-host <url>` | Force a specific webcast API host |
+| `--dry-run` | Validate cookies and detect host without going LIVE |
+| `-h`, `--help` | Show help |
+
+### Example: headless LIVE with FFmpeg
+
+```sh
+# On the server, after copying the cookie file:
+node scripts/headless.js --cookies session-cookies.json --title "Server LIVE" &
+
+# The script prints the RTMP server and key. Use them with FFmpeg:
+ffmpeg -re -i input.mp4 \
+  -c:v libx264 -preset veryfast -b:v 4000k -maxrate 4500k \
+  -c:a aac -b:a 160k \
+  -f flv "rtmp://SERVER/KEY"
+```
+
+### Cookie expiration
+
+TikTok session cookies expire after some time. If the headless script reports that no webcast host recognized your session, export fresh cookies from your local machine:
+
+```sh
+npx electron scripts/export-session.js
+```
+
+Use `--dry-run` to check whether your cookies are still valid without starting a LIVE:
+
+```sh
+node scripts/headless.js --cookies session-cookies.json --dry-run
+```
 
 ## Troubleshooting
 
@@ -185,6 +261,8 @@ The code is plain CommonJS with no build step:
 | `src/plugins/` | Plugin system: `host.js`, `launch-obs/`, `twitch/`, `obs-process.js` |
 | `src/renderer/` | App UI |
 | `src/util.js` | Shared helpers |
+| `scripts/export-session.js` | Export TikTok session cookies to JSON (Electron) |
+| `scripts/headless.js` | Run a LIVE from the CLI without a GUI (Node.js 18+) |
 
 ### Commands
 
