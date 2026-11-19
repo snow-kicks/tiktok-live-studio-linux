@@ -6,7 +6,7 @@
   "desktopName": "io.github.averagenative.livestudiolinux.desktop",
   "license": "MIT",
   "author": "averagenative",
-  "homepage": "https://github.com/averagenative/tiktok-live-studio-linux",
+  "homepage": "https://github.com/snow-kicks/tiktok-live-studio-linux",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",

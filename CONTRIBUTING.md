@@ -4,16 +4,15 @@ Thank you for your interest in contributing. This document explains how to repor
 
 ## Reporting bugs
 
-Open an issue on [GitHub](https://github.com/averagenative/tiktok-live-studio-linux/issues) with:
+Open an issue on [GitHub](https://github.com/snow-kicks/tiktok-live-studio-linux/issues) with:
 
 1. What you expected to happen.
 2. What actually happened, including any error messages.
-3. The `status_code` and `logid` from the **Log** panel, if the problem involves TikTok (remove any personal information first).
-4. Your Linux distribution, desktop environment, OBS version, and app version.
+3. Your Linux distribution, desktop environment, OBS version, and app version.
 
 ## Suggesting features
 
-Open an issue describing the feature and why it would be useful. If it involves TikTok's API, note that the app only uses endpoints the official LIVE Studio uses, and adding new endpoints is out of scope.
+Open an issue describing the feature and why it would be useful.
 
 ## Submitting changes
 
@@ -29,17 +28,10 @@ Open an issue describing the feature and why it would be useful. If it involves 
 - Keep functions short and files focused on one responsibility.
 - Tests live in `test/` and use Node.js's built-in test runner (`node --test`).
 
-### What the project does not accept
-
-- TikTok or ByteDance code, assets, binaries, or copyrighted material.
-- Code that forges request signatures, registers fake devices, or circumvents TikTok's anti-abuse systems.
-- Features that require endpoints the official LIVE Studio does not use.
-- Runtime dependencies (keep it zero-dependency beyond Electron).
-
 ## Development setup
 
 ```sh
-git clone https://github.com/averagenative/tiktok-live-studio-linux.git
+git clone https://github.com/snow-kicks/tiktok-live-studio-linux.git
 cd tiktok-live-studio-linux
 npm install
 make check

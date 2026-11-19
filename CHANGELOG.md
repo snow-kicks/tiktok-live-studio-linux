@@ -30,13 +30,13 @@
 
 ## 0.1.0
 
-First release. LIVE Studio for Linux is unofficial and unsupported, and isn't made by, affiliated with, or endorsed by TikTok or ByteDance. It talks to TikTok the way the official LIVE Studio app does, which may break at any time or go against TikTok's terms. Use it at your own risk.
+First release of TikTok LIVE Studio for Linux.
 
 You need an account that TikTok has granted LIVE Studio access. Going LIVE from the phone app is a separate permission. The app shows your LIVE Studio status and opens TikTok's own application page if you don't have access yet.
 
 ### Features
 
-- Log in on TikTok's own login page. The app keeps only the session cookie TikTok sets.
+- Log in on TikTok's own login page.
 - Start and end a TikTok LIVE: create the room, keep the 5-second heartbeat, and finish the room on **End LIVE**, when OBS stops streaming, or when you quit.
 - Route requests to your account's regional servers, including US accounts on `*.tiktokv.us`.
 - Drive OBS through obs-websocket 5: set the RTMP server and key, start and stop the stream, and switch to the **TikTok Vertical** profile while LIVE.
