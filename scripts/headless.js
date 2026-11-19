@@ -27,6 +27,7 @@ function parseArgs(argv) {
     vertical: true,
     webcastHost: '',
     dryRun: false,
+    quiet: false,
   };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -37,6 +38,7 @@ function parseArgs(argv) {
     else if (a === '--horizontal') args.vertical = false;
     else if (a === '--webcast-host') args.webcastHost = argv[++i] || '';
     else if (a === '--dry-run') args.dryRun = true;
+    else if (a === '--quiet' || a === '-q') args.quiet = true;
     else if (a === '--help' || a === '-h') {
       usage();
       process.exit(0);
@@ -67,6 +69,7 @@ Options:
   --horizontal           Use horizontal (16:9) instead of vertical (9:16)
   --webcast-host <url>   Force a specific webcast API host
   --dry-run              Validate cookies and detect host, but don't go LIVE
+  -q, --quiet            Print only the RTMP server and key, nothing else
   -h, --help             Show this help
 
 Export cookies first on a machine with a GUI:
@@ -117,8 +120,10 @@ function ts() {
   return new Date().toISOString().replace('T', ' ').replace(/\.\d+Z/, '');
 }
 
+let quiet = false;
+
 function log(tag, msg) {
-  console.log(`[${ts()}] [${tag}] ${msg}`);
+  if (!quiet) console.log(`[${ts()}] [${tag}] ${msg}`);
 }
 
 // ---- LIVE session -----------------------------------------------------------
@@ -169,11 +174,16 @@ class HeadlessSession {
     this.startedAt = Date.now();
 
     log('live', `Room ${this.room.roomId} created`);
-    log('rtmp', `Server: ${this.room.push.server}`);
-    log('rtmp', `Key:    ${this.room.push.key}`);
-    log('live', '');
-    log('live', 'Point OBS or FFmpeg at the RTMP URL above, then the LIVE goes active.');
-    log('live', 'Press Ctrl+C to end the LIVE.');
+    if (quiet) {
+      console.log(this.room.push.server);
+      console.log(this.room.push.key);
+    } else {
+      log('rtmp', `Server: ${this.room.push.server}`);
+      log('rtmp', `Key:    ${this.room.push.key}`);
+      log('live', '');
+      log('live', 'Point OBS or FFmpeg at the RTMP URL above, then the LIVE goes active.');
+      log('live', 'Press Ctrl+C to end the LIVE.');
+    }
 
     this._startPing();
   }
@@ -248,6 +258,8 @@ class HeadlessSession {
 
 async function main() {
   const args = parseArgs(process.argv);
+
+  quiet = args.quiet;
 
   log('init', 'Loading cookies...');
   const cookies = loadCookies(args.cookies);
