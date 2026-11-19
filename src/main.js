@@ -1041,7 +1041,7 @@ function createMainWindow() {
     minWidth: 720,
     minHeight: 600,
     show: false,
-    title: 'LIVE Studio for Linux (unofficial)',
+    title: 'LIVE Studio for Linux',
     backgroundColor: '#0f1115',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
