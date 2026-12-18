@@ -175,3 +175,28 @@ test('OBS stopping the stream ends the LIVE', async () => {
   assert.equal(s.state, 'ended');
   assert.equal(api.calls.ping.at(-1).status, RoomStatus.finish);
 });
+
+test('with a push-server hook (proxy relay) OBS gets the hook\'s server and the UI shows it', async () => {
+  const obs = fakeObs();
+  const seen = [];
+  const s = new LiveSession({
+    api: fakeApi(),
+    obs,
+    pushServer: async (server) => { seen.push(server); return 'rtmp://127.0.0.1:50999/live/'; },
+  });
+  await s.goLive({ title: 'x' });
+  assert.deepEqual(seen, ['rtmp://push.example/live/']);
+  assert.deepEqual(obs.calls.find((c) => c[0] === 'SetCustomRtmp').slice(1), ['rtmp://127.0.0.1:50999/live/', 'stream-1?sign=z']);
+  assert.equal(s.snapshot().room.server, 'rtmp://127.0.0.1:50999/live/');
+  await s.endLive();
+});
+
+test('if the push-server hook fails, OBS never gets the direct server', async () => {
+  const obs = fakeObs();
+  const api = fakeApi();
+  const s = new LiveSession({ api, obs, pushServer: async () => { throw new Error('rtmps cannot go through the proxy'); } });
+  await assert.rejects(s.goLive({ title: 'x' }), /rtmps/);
+  assert.ok(!obs.calls.some((c) => c[0] === 'SetCustomRtmp'));
+  assert.equal(s.state, 'error');
+  assert.equal(api.calls.ping.at(-1).status, RoomStatus.finish, 'the room that never went live is finished');
+});

@@ -56,7 +56,7 @@ function create({ find = findObs, running = obsRunning, launch = launchObs } = {
             },
             { type: 'toggle', id: 'tiktokProfile', label: `Open the ${PROFILE} profile and scenes`, checked: !!o.tiktokProfile },
             { type: 'toggle', id: 'minimized', label: 'Start OBS minimized to the tray', checked: !!o.minimized },
-            { type: 'toggle', id: 'autoLaunch', label: 'Launch OBS when LIVE Studio for Linux starts', checked: !!o.autoLaunch },
+            { type: 'toggle', id: 'autoLaunch', label: 'Launch OBS when LIVE Studio for Mac starts', checked: !!o.autoLaunch },
           ].filter(Boolean),
         });
       }

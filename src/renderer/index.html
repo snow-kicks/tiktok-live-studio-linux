@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'none'">
-  <title>LIVE Studio for Linux</title>
+  <title>LIVE Studio for Mac</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
-      <h1>LIVE Studio for Linux</h1>
+      <h1>LIVE Studio for Mac</h1>
       <span class="pill warn">unofficial</span>
     </div>
     <div class="top-actions">
@@ -115,6 +115,14 @@
       <h2>Plugins</h2>
       <p class="muted small">Extras built into the app. Turn one on to add its panel.</p>
       <div id="plugin-list" class="plugin-list"></div>
+    </section>
+
+    <section class="card wide" id="avisos-card" hidden>
+      <h2>TikTok notices <span id="avisos-count" class="muted small"></span></h2>
+      <p class="muted small">Violations and restrictions TikTok sent to your account. The app only reads them; the
+        <b>Appeal</b> button opens TikTok's own page so you decide whether to file it.</p>
+      <div id="avisos-list" class="avisos-list"></div>
+      <button id="avisos-refresh" type="button" class="small">Check now</button>
     </section>
 
     <section class="card wide" id="live-card">

@@ -37,6 +37,9 @@ contextBridge.exposeInMainWorld('ls', {
   openExternal: (url) => call('open:external', url),
   setPluginEnabled: (id, enabled) => call('plugins:enable', { id, enabled }),
   pluginAction: (id, action, value) => call('plugins:action', { id, action, value }),
+  avisosList: () => call('avisos:list'),
+  avisosRefresh: () => call('avisos:refresh'),
+  avisosAppeal: (id) => call('avisos:appeal', id),
   fit: (width, height) => ipcRenderer.send('window:fit', { width, height }),
   onLog: on('log'),
   onSession: on('session'),
@@ -45,4 +48,6 @@ contextBridge.exposeInMainWorld('ls', {
   onPin: on('pin'),
   onSetup: on('setup'),
   onPlugins: on('plugins'),
+  onAvisos: on('avisos'),
+  onRestrictionAlarm: on('restriction-alarm'),
 });

@@ -16,8 +16,11 @@ const { isolateScript, alphaScript, isTikTokLivePage, leavesLivePage, DIAG_SCRIP
 const { hasSession, extractTopics, apiMessage, idcFromCookies, summarize, studioRequirements, studioApplyUrl, normalizeUrl } = require('./util');
 const { PluginHost } = require('./plugins/host');
 const BUILTIN_PLUGINS = require('./plugins/builtin');
+const { Avisos } = require('./avisos');
+const { parseProxy, sessionFetch, parseVideoRoute } = require('./proxy');
+const { startRtmpRelay } = require('./relay');
 
-app.setName('LIVE Studio for Linux');
+app.setName('LIVE Studio for Mac');
 
 // Native Wayland by default: on GNOME, Wayland windows can't pin themselves on
 // top, so the pinned window relies on GNOME's window menu (Alt+Space, Always
@@ -30,13 +33,34 @@ if (X11) {
   app.commandLine.appendSwitch('use-angle', process.env.LSL_ANGLE || 'gl-egl');
 }
 
+// LSL_PROXY=socks5://127.0.0.1:1082 sends everything that talks to TikTok
+// through that proxy: the login page, the pinned LIVE page and the LIVE API
+// calls (create room, heartbeat), which then go through the TikTok session's
+// fetch instead of Node's. With the proxy down nothing falls back to the
+// direct connection; requests just fail. WebRTC is kept off the direct path
+// too. OBS's video goes through the proxy via a local relay (see relay.js),
+// unless LSL_PROXY_VIDEO=direct sends it straight to TikTok's ingest.
+let PROXY = null;
+let VIDEO_ROUTE = 'proxy';
+try {
+  PROXY = parseProxy(process.env.LSL_PROXY);
+  VIDEO_ROUTE = parseVideoRoute(process.env.LSL_PROXY_VIDEO);
+} catch (e) {
+  console.error(e.message);
+  app.exit(2);
+}
+if (PROXY) {
+  app.commandLine.appendSwitch('proxy-server', PROXY);
+  app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
+}
+
 const PARTITION = 'persist:tiktok';
 const LOGIN_URL = 'https://www.tiktok.com/login';
 const LOG_MAX = 500;
 
-// A plain Chrome-on-Linux UA for the login page; TikTok's login is happiest
+// A plain Chrome UA for the login page; TikTok's login is happiest
 // in something that looks like a normal browser.
-const BROWSER_UA = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
+const BROWSER_UA = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`;
 
 let mainWin = null;
 let loginWin = null;
@@ -180,6 +204,7 @@ const api = new TikTokApi({
   getScreen: () => screen.getPrimaryDisplay().size,
   platform: DEFAULTS.platform,
   log,
+  fetchImpl: PROXY ? sessionFetch(tkSession) : null,
 });
 const obs = new ObsClient({ log });
 // The renderer and the plugins both hear about OBS connection changes.
@@ -195,9 +220,27 @@ const obsLink = keepObsConnected(obs, {
   onState: (error) => pushObs(error),
   log,
 });
-const live = new LiveSession({ api, obs, log });
+// With LSL_PROXY, OBS streams to a local relay that carries the video to
+// TikTok's ingest server through the same proxy (OBS can't use one itself).
+let relay = null;
+async function closeRelay() {
+  const r = relay;
+  relay = null;
+  if (r) await r.close().catch(() => {});
+}
+async function relayPushServer(server) {
+  const u = new URL(PROXY);
+  if (u.protocol !== 'socks5:') throw new Error('The video relay needs a socks5:// LSL_PROXY; OBS would stream without the proxy');
+  await closeRelay();
+  relay = await startRtmpRelay({ server, socks: { host: u.hostname, port: Number(u.port) }, log });
+  return relay.server;
+}
+const live = new LiveSession({ api, obs, log, pushServer: PROXY && VIDEO_ROUTE === 'proxy' ? relayPushServer : null });
 
-live.on('state', (s) => send('session', s));
+live.on('state', (s) => {
+  send('session', s);
+  avisos.setFast(s.state === 'live' || s.state === 'preparing');
+});
 obs.on('disconnected', (code) => {
   log('obs', `disconnected (code ${code})`);
   avatar?.push(0);
@@ -441,6 +484,69 @@ ipcMain.handle('account:apply-studio', wrap(async () => {
   applyWin.loadURL(url);
 }));
 
+// ---- TikTok system notices (violations / restrictions) -------------------
+
+const avisos = new Avisos({
+  partition: PARTITION,
+  userAgent: BROWSER_UA,
+  isLoggedIn: async () => hasSession(await getCookies()),
+  onChange: (payload) => {
+    send('avisos', payload);
+    handleFreshViolations(payload);
+  },
+  log,
+});
+
+// When a fresh violation arrives while the LIVE is running, end it immediately
+// and sound the alarm so the streamer knows.
+async function handleFreshViolations({ items, fresh }) {
+  if (!fresh || !fresh.length) return;
+  const violations = (items || []).filter((n) => n.violation && fresh.includes(n.id));
+  if (!violations.length) return;
+  if (live.state !== 'live' && live.state !== 'preparing') return;
+
+  const names = violations.map((n) => n.title || 'restriction').join(', ');
+  log('warn', `RESTRICTION DETECTED while LIVE: ${names} — ending LIVE immediately`);
+
+  try {
+    await live.endLive();
+    log('warn', 'LIVE ended automatically due to restriction');
+  } catch (e) {
+    log('error', `auto-end failed: ${e.message}`);
+  }
+
+  const hasAppeal = violations.some((n) => n.appealUrl);
+  send('restriction-alarm', {
+    violations: violations.map((n) => ({ id: n.id, title: n.title, text: n.text, appealUrl: n.appealUrl })),
+    hasAppeal,
+  });
+}
+let appealWin = null;
+
+ipcMain.handle('avisos:list', wrap(async () => avisos.snapshot()));
+ipcMain.handle('avisos:refresh', wrap(async () => { await avisos.refresh(); return avisos.snapshot(); }));
+
+// Opens TikTok's own restriction page for one notice so the user can read it
+// and file the appeal there. The URL comes from our stored copy of the notice,
+// never from the renderer, and the app never submits the appeal itself.
+ipcMain.handle('avisos:appeal', wrap(async (id) => {
+  const notice = avisos.get(String(id));
+  if (!notice || !notice.appealUrl) throw new Error('This notice has no appeal page');
+  if (appealWin && !appealWin.isDestroyed()) appealWin.destroy();
+  appealWin = new BrowserWindow({
+    width: 480, height: 860, parent: mainWin, title: 'TikTok appeal', autoHideMenuBar: true,
+    webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  appealWin.webContents.setUserAgent(BROWSER_UA);
+  appealWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//.test(url)) appealWin.loadURL(url);
+    return { action: 'deny' };
+  });
+  appealWin.on('closed', () => { appealWin = null; });
+  log('app', `opened the appeal page for: ${notice.title}`);
+  appealWin.loadURL(notice.appealUrl);
+}));
+
 ipcMain.handle('obs:connect', wrap(async () => {
   await obsLink.connect();
   return obsState();
@@ -477,7 +583,7 @@ function openScenes() {
     return;
   }
   scenesWin = new BrowserWindow({
-    width: 1240, height: 780, minWidth: 820, minHeight: 560, title: 'Scene themes - LIVE Studio for Linux',
+    width: 1240, height: 780, minWidth: 820, minHeight: 560, title: 'Scene themes - LIVE Studio for Mac',
     autoHideMenuBar: true, backgroundColor: '#0f1115',
     webPreferences: { preload: path.join(__dirname, 'scenes-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
@@ -807,7 +913,7 @@ function openSideWindow(url) {
     return;
   }
   sideWin = new BrowserWindow({
-    width: 1100, height: 820, title: 'TikTok - LIVE Studio for Linux', autoHideMenuBar: true,
+    width: 1100, height: 820, title: 'TikTok - LIVE Studio for Mac', autoHideMenuBar: true,
     webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   sideWin.webContents.setAudioMuted(true);
@@ -850,7 +956,7 @@ function createPinWindow() {
     transparent: true,
     hasShadow: false,
     backgroundColor: '#00000000',
-    title: 'Pinned - LIVE Studio for Linux',
+    title: 'Pinned - LIVE Studio for Mac',
     alwaysOnTop: true,
     webPreferences: {
       preload: path.join(__dirname, 'pin-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -1041,7 +1147,7 @@ function createMainWindow() {
     minWidth: 720,
     minHeight: 600,
     show: false,
-    title: 'LIVE Studio for Linux',
+    title: 'LIVE Studio for Mac',
     backgroundColor: '#0f1115',
     autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'build', 'icon.png'),
@@ -1085,7 +1191,13 @@ app.whenReady().then(async () => {
   avatar = startAvatarServer({ port: Number(process.env.LSL_AVATAR_PORT) || 47812, log });
   createMainWindow();
   log('app', `started ${app.getVersion()} (Electron ${process.versions.electron})`);
+  if (PROXY) {
+    log('app', VIDEO_ROUTE === 'proxy'
+      ? `TikTok traffic goes through the proxy ${PROXY}, OBS's video included (via a local relay)`
+      : `TikTok traffic goes through the proxy ${PROXY}; OBS's video goes straight to TikTok (LSL_PROXY_VIDEO=direct)`);
+  }
   refreshAccount().catch((e) => log('warn', e.message));
+  avisos.start();
   // Dev aid: LSL_SCENES_TEST=<dir> opens the theme picker, saves a capture,
   // and quits; LSL_SCENES_APPLY=<theme> first applies that theme to OBS.
   if (process.env.LSL_SCENES_TEST) {
@@ -1135,6 +1247,8 @@ app.on('before-quit', (e) => {
 });
 
 app.on('will-quit', () => {
+  closeRelay();
+  avisos.stop();
   plugins.stop().catch(() => {});
 });
 

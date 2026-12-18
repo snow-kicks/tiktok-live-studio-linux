@@ -12,9 +12,12 @@ const { RoomStatus, PingStatus, CreateStatus, summarizeRoom, apiMessage, maskKey
 const PING_MS = 5000;
 
 class LiveSession extends EventEmitter {
-  constructor({ api, obs, log = () => {} }) {
+  // pushServer(server) -> server OBS should use instead (the proxy relay's
+  // local address). If it throws, the LIVE stops before OBS gets anything.
+  constructor({ api, obs, log = () => {}, pushServer = null }) {
     super();
     this.api = api;
+    this.pushServer = pushServer;
     this.obs = obs;
     this.log = log;
     this.state = 'idle';
@@ -44,7 +47,7 @@ class LiveSession extends EventEmitter {
         streamId: this.room.streamId,
         title: this.room.title,
         ownerHandle: this.room.ownerHandle,
-        server: push?.server || '',
+        server: push?.obsServer || push?.server || '',
         keyMasked: maskKey(push?.key || ''),
       },
     };
@@ -98,6 +101,7 @@ class LiveSession extends EventEmitter {
         throw new Error('TikTok created the room but sent no RTMP push URL OBS can use');
       }
       this.log('live', `room ${room.roomId} created, server ${room.push.server} key ${maskKey(room.push.key)}`);
+      if (this.pushServer) room.push.obsServer = await this.pushServer(room.push.server);
 
       this.status = RoomStatus.prepare;
       this._startPing();
@@ -135,7 +139,7 @@ class LiveSession extends EventEmitter {
       }
     }
     if (!this.prevProfile) this.savedObsService = await this.obs.getStreamService().catch(() => null);
-    await this.obs.setCustomRtmp(this.room.push.server, this.room.push.key);
+    await this.obs.setCustomRtmp(this.room.push.obsServer || this.room.push.server, this.room.push.key);
     await this.obs.startStream();
     this.log('obs', 'StartStream sent');
   }

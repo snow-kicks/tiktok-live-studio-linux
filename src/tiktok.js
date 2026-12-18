@@ -30,8 +30,11 @@ class ApiError extends Error {
 
 class TikTokApi {
   constructor({ getCookies, getLanguage = () => 'en', getScreen = () => null, log = () => {},
-    platform = 'mac', userAgent = defaultUserAgent() }) {
+    platform = 'mac', userAgent = defaultUserAgent(), fetchImpl = null }) {
     this.getCookies = getCookies;
+    // A fetch of our own (the app passes its TikTok session's, which honors
+    // LSL_PROXY); otherwise Node's, looked up per call so tests can stub it.
+    this.fetchImpl = fetchImpl;
     this.getLanguage = getLanguage;
     this.getScreen = getScreen;
     this.log = log;
@@ -88,7 +91,7 @@ class TikTokApi {
 
     let res;
     try {
-      res = await fetch(url, { method, headers, body, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+      res = await (this.fetchImpl || fetch)(url, { method, headers, body, redirect: 'follow', signal: AbortSignal.timeout(20000) });
     } catch (e) {
       const why = e.name === 'TimeoutError' ? 'timed out after 20 s' : e.message;
       this.log('api', `${method} ${url.host}${url.pathname} -> ${why}`);

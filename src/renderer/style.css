@@ -345,3 +345,43 @@ h3.plugin-heading {
   border-radius: 8px;
   user-select: all;
 }
+
+/* TikTok notices (violations / restrictions) */
+.avisos-list { display: grid; gap: 8px; margin: 8px 0; }
+.aviso { padding: 8px 10px; border: 1px solid var(--line, #3a3a3a); border-radius: 8px; }
+.aviso.fresh { border-color: #e5484d; }
+.aviso p { margin: 4px 0 6px; }
+
+/* Restriction alarm overlay */
+@keyframes restriction-flash-bg {
+  0%, 100% { background-color: var(--bg); }
+  50% { background-color: #3a0008; }
+}
+.restriction-flash { animation: restriction-flash-bg 0.5s ease-in-out infinite; }
+
+.restriction-overlay {
+  position: fixed; inset: 0; z-index: 10000;
+  background: rgba(0, 0, 0, 0.85);
+  display: flex; align-items: center; justify-content: center;
+  animation: fadeIn 0.2s ease-out;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.restriction-box {
+  background: #1a0005; border: 3px solid #ff2040;
+  border-radius: 16px; padding: 32px; max-width: 520px; width: 90%;
+  text-align: center; box-shadow: 0 0 60px rgba(255, 32, 64, 0.4);
+  animation: pulse-border 1s ease-in-out infinite;
+}
+@keyframes pulse-border {
+  0%, 100% { border-color: #ff2040; box-shadow: 0 0 60px rgba(255, 32, 64, 0.4); }
+  50% { border-color: #ff6080; box-shadow: 0 0 90px rgba(255, 32, 64, 0.6); }
+}
+
+.restriction-icon { font-size: 64px; margin-bottom: 8px; }
+.restriction-box h2 { color: #ff2040; font-size: 20px; margin: 0 0 16px; letter-spacing: 0.05em; }
+.restriction-item { text-align: left; padding: 12px; margin: 8px 0; background: rgba(255, 32, 64, 0.1); border-radius: 8px; border: 1px solid #ff204040; }
+.restriction-item b { color: #ff8090; }
+.restriction-item p { margin: 4px 0 8px; color: var(--muted); font-size: 13px; }
+.restriction-appeal-note { color: var(--ok); font-weight: 600; margin: 12px 0; font-size: 14px; }
+.restriction-box > .danger { margin-top: 16px; min-width: 160px; }

@@ -53,6 +53,44 @@ async function act(btn, fn) {
   }
 }
 
+// ---- TikTok notices (violations / restrictions) ----------------------------
+
+function renderAvisos(snap) {
+  const bad = (snap?.items || []).filter((n) => n.violation).slice(0, 6);
+  show($('avisos-card'), bad.length > 0);
+  $('avisos-count').textContent = bad.length ? `(${bad.length} recent)` : '';
+  const list = $('avisos-list');
+  list.textContent = '';
+  const fresh = new Set(snap?.fresh || []);
+  for (const n of bad) {
+    const row = document.createElement('div');
+    row.className = `aviso${fresh.has(n.id) ? ' fresh' : ''}`;
+    const head = document.createElement('b');
+    head.textContent = n.title || 'Notice';
+    const when = document.createElement('span');
+    when.className = 'muted small';
+    when.textContent = ` ${new Date(n.at).toLocaleString()}`;
+    const body = document.createElement('p');
+    body.className = 'small';
+    body.textContent = n.text;
+    row.append(head, when, body);
+    if (n.appealUrl) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Appeal';
+      btn.addEventListener('click', () => act(btn, () => api.avisosAppeal(n.id)));
+      row.append(btn);
+    }
+    list.append(row);
+  }
+  if (snap?.error) {
+    const err = document.createElement('p');
+    err.className = 'status small err';
+    err.textContent = `Could not read notices: ${snap.error}`;
+    list.append(err);
+  }
+}
+
 // ---- account ---------------------------------------------------------------
 
 function renderAccount() {
@@ -343,6 +381,9 @@ function wire() {
     if (!$('pin-url').value && a.account?.username) $('pin-url').value = `https://www.tiktok.com/@${a.account.username}/live`;
   });
   api.onPin(renderPin);
+  api.onAvisos(renderAvisos);
+  $('avisos-refresh').addEventListener('click', (e) => act(e.target, async () => renderAvisos(await api.avisosRefresh())));
+  api.onRestrictionAlarm(showRestrictionAlert);
   api.onPlugins((snap) => pluginUi.render(snap));
   api.onSetup((r) => {
     const el = $('setup-status');
@@ -352,6 +393,123 @@ function wire() {
     el.textContent = r.warnings.length ? `${what} Check: ${r.warnings.join('; ')}` : `${what} All set.`;
     el.className = `status small ${r.warnings.length ? 'err' : 'ok'}`;
   });
+}
+
+// ---- restriction alarm (evacuation siren via Web Audio API) ----------------
+
+let alarmCtx = null;
+let alarmRunning = false;
+
+function startAlarm() {
+  if (alarmRunning) return;
+  alarmRunning = true;
+  const ctx = new AudioContext();
+  alarmCtx = ctx;
+
+  const gain = ctx.createGain();
+  gain.gain.value = 0.7;
+  gain.connect(ctx.destination);
+
+  // Two-tone evacuation siren: alternates 800 Hz and 1200 Hz
+  const osc = ctx.createOscillator();
+  osc.type = 'sawtooth';
+  osc.frequency.value = 800;
+  osc.connect(gain);
+  osc.start();
+
+  // Sweep between frequencies every 0.6s for the siren effect
+  const sweep = () => {
+    if (!alarmRunning) return;
+    const now = ctx.currentTime;
+    osc.frequency.setValueAtTime(800, now);
+    osc.frequency.linearRampToValueAtTime(1200, now + 0.3);
+    osc.frequency.setValueAtTime(1200, now + 0.3);
+    osc.frequency.linearRampToValueAtTime(800, now + 0.6);
+    setTimeout(sweep, 600);
+  };
+  sweep();
+
+  // Pulsing gain for strobe effect
+  const pulse = () => {
+    if (!alarmRunning) return;
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(0.7, now);
+    gain.gain.linearRampToValueAtTime(0.1, now + 0.15);
+    gain.gain.linearRampToValueAtTime(0.7, now + 0.3);
+    setTimeout(pulse, 300);
+  };
+  pulse();
+
+  // Auto-stop after 15 seconds
+  setTimeout(stopAlarm, 15000);
+}
+
+function stopAlarm() {
+  alarmRunning = false;
+  if (alarmCtx) {
+    alarmCtx.close().catch(() => {});
+    alarmCtx = null;
+  }
+}
+
+function showRestrictionAlert({ violations, hasAppeal }) {
+  startAlarm();
+
+  // Flash the page background red/dark
+  document.documentElement.classList.add('restriction-flash');
+  setTimeout(() => document.documentElement.classList.remove('restriction-flash'), 10000);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'restriction-overlay';
+  const box = document.createElement('div');
+  box.className = 'restriction-box';
+
+  const icon = document.createElement('div');
+  icon.className = 'restriction-icon';
+  icon.textContent = '⚠';
+
+  const title = document.createElement('h2');
+  title.textContent = 'LIVE ENDED — RESTRICTION DETECTED';
+
+  const list = document.createElement('div');
+  for (const v of violations) {
+    const item = document.createElement('div');
+    item.className = 'restriction-item';
+    const h = document.createElement('b');
+    h.textContent = v.title || 'Restriction';
+    const p = document.createElement('p');
+    p.textContent = v.text;
+    item.append(h, p);
+    if (v.appealUrl) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'primary';
+      btn.textContent = 'File Appeal';
+      btn.addEventListener('click', () => act(btn, () => api.avisosAppeal(v.id)));
+      item.append(btn);
+    }
+    list.append(item);
+  }
+
+  if (hasAppeal) {
+    const note = document.createElement('p');
+    note.className = 'restriction-appeal-note';
+    note.textContent = 'An appeal option is available. Click "File Appeal" to open TikTok\'s appeal page.';
+    list.append(note);
+  }
+
+  const dismiss = document.createElement('button');
+  dismiss.textContent = 'Dismiss';
+  dismiss.className = 'danger';
+  dismiss.addEventListener('click', () => {
+    stopAlarm();
+    overlay.remove();
+    document.documentElement.classList.remove('restriction-flash');
+  });
+
+  box.append(icon, title, list, dismiss);
+  overlay.append(box);
+  document.body.append(overlay);
 }
 
 async function init() {
@@ -374,6 +532,7 @@ async function init() {
   renderObs();
   renderLive();
   pluginUi.render(st.plugins);
+  api.avisosList().then(renderAvisos).catch(() => {});
   for (const l of st.logs) addLog(l);
   $('footer').textContent = `v${st.versions.app} · Electron ${st.versions.electron} · not affiliated with TikTok`;
   watchContentSize();
