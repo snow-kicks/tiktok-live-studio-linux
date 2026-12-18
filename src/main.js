@@ -17,6 +17,7 @@ const { hasSession, extractTopics, apiMessage, idcFromCookies, summarize, studio
 const { PluginHost } = require('./plugins/host');
 const BUILTIN_PLUGINS = require('./plugins/builtin');
 const { Avisos } = require('./avisos');
+const { renderTemplate, listTemplates, parseDurationMins, shouldAutoAppeal, MIN_APPEAL_MINS } = require('./appeal-templates');
 const { parseProxy, sessionFetch, parseVideoRoute } = require('./proxy');
 const { startRtmpRelay } = require('./relay');
 
@@ -503,28 +504,148 @@ async function handleFreshViolations({ items, fresh }) {
   if (!fresh || !fresh.length) return;
   const violations = (items || []).filter((n) => n.violation && fresh.includes(n.id));
   if (!violations.length) return;
-  if (live.state !== 'live' && live.state !== 'preparing') return;
 
+  const wasLive = live.state === 'live' || live.state === 'preparing';
   const names = violations.map((n) => n.title || 'restriction').join(', ');
-  log('warn', `RESTRICTION DETECTED while LIVE: ${names} — ending LIVE immediately`);
 
-  try {
-    await live.endLive();
-    log('warn', 'LIVE ended automatically due to restriction');
-  } catch (e) {
-    log('error', `auto-end failed: ${e.message}`);
+  if (wasLive) {
+    log('warn', `RESTRICTION DETECTED while LIVE: ${names} — ending LIVE immediately`);
+    try {
+      await live.endLive();
+      log('warn', 'LIVE ended automatically due to restriction');
+    } catch (e) {
+      log('error', `auto-end failed: ${e.message}`);
+    }
   }
 
   const hasAppeal = violations.some((n) => n.appealUrl);
   send('restriction-alarm', {
     violations: violations.map((n) => ({ id: n.id, title: n.title, text: n.text, appealUrl: n.appealUrl })),
     hasAppeal,
+    wasLive,
   });
+
+  // Auto-appeal restrictions longer than 10 minutes.
+  for (const v of violations) {
+    if (!v.appealUrl) continue;
+    if (shouldAutoAppeal(v.title, v.text)) {
+      const mins = parseDurationMins(`${v.title} ${v.text}`);
+      log('app', `restriction "${v.title}" is ${mins ? mins + ' min' : 'unknown duration (assuming long)'} — auto-appealing`);
+      autoAppeal(v).catch((e) => log('error', `auto-appeal failed: ${e.message}`));
+      break;
+    }
+    const mins = parseDurationMins(`${v.title} ${v.text}`);
+    log('app', `restriction "${v.title}" is ${mins} min (≤${MIN_APPEAL_MINS}) — skipping auto-appeal`);
+  }
 }
+
+// Opens TikTok's appeal page in a hidden window, waits for it to load,
+// fills in the appeal text, and submits it.
+async function autoAppeal(notice) {
+  const context = {
+    title: notice.title,
+    text: notice.text,
+    streamDate: new Date().toISOString().split('T')[0],
+    streamTime: new Date().toLocaleTimeString('en-US', { hour12: false }),
+    accountHandle: account?.username || '',
+  };
+  const templateId = settings.appealTemplate || 'reddit-factual';
+  const appealText = renderTemplate(templateId, context);
+
+  log('app', `auto-appeal: using template "${templateId}" for "${notice.title}"`);
+
+  const win = new BrowserWindow({
+    show: false,
+    webPreferences: { partition: PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.webContents.setAudioMuted(true);
+  win.webContents.setUserAgent(BROWSER_UA);
+
+  try {
+    await win.loadURL(notice.appealUrl);
+    await new Promise((r) => setTimeout(r, 5000));
+
+    const filled = await win.webContents.executeJavaScript(`
+      (function() {
+        // TikTok's appeal page has a textarea or input for the appeal text.
+        var ta = document.querySelector('textarea, [contenteditable="true"], input[type="text"]');
+        if (!ta) return { found: false };
+        if (ta.tagName === 'TEXTAREA' || ta.tagName === 'INPUT') {
+          var nativeSet = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')
+            || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+          if (nativeSet && nativeSet.set) nativeSet.set.call(ta, ${JSON.stringify(appealText)});
+          else ta.value = ${JSON.stringify(appealText)};
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          ta.dispatchEvent(new Event('change', { bubbles: true }));
+        } else {
+          ta.textContent = ${JSON.stringify(appealText)};
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return { found: true, tag: ta.tagName };
+      })()
+    `, true);
+
+    if (!filled?.found) {
+      log('warn', 'auto-appeal: could not find the text field on TikTok\'s appeal page');
+      send('auto-appeal', { success: false, reason: 'no-field', notice: notice.id });
+      return;
+    }
+    log('app', `auto-appeal: filled text field (${filled.tag})`);
+
+    await new Promise((r) => setTimeout(r, 1000));
+
+    const submitted = await win.webContents.executeJavaScript(`
+      (function() {
+        // Look for the submit button: TikTok uses various labels.
+        var btns = Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"]'));
+        var submit = btns.find(function(b) {
+          var t = (b.textContent || b.value || '').toLowerCase();
+          return /submit|send|appeal|enviar|recurso/.test(t);
+        });
+        if (!submit) return { clicked: false };
+        submit.click();
+        return { clicked: true, text: (submit.textContent || submit.value || '').trim() };
+      })()
+    `, true);
+
+    if (submitted?.clicked) {
+      log('app', `auto-appeal: clicked "${submitted.text}" button`);
+      await new Promise((r) => setTimeout(r, 3000));
+      send('auto-appeal', { success: true, notice: notice.id, template: templateId });
+    } else {
+      log('warn', 'auto-appeal: could not find the submit button');
+      send('auto-appeal', { success: false, reason: 'no-button', notice: notice.id });
+    }
+  } catch (e) {
+    log('error', `auto-appeal error: ${e.message}`);
+    send('auto-appeal', { success: false, reason: e.message, notice: notice.id });
+  } finally {
+    setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 5000);
+  }
+}
+
 let appealWin = null;
 
 ipcMain.handle('avisos:list', wrap(async () => avisos.snapshot()));
 ipcMain.handle('avisos:refresh', wrap(async () => { await avisos.refresh(); return avisos.snapshot(); }));
+ipcMain.handle('appeal:templates', wrap(async () => listTemplates()));
+ipcMain.handle('appeal:set-template', wrap(async (id) => {
+  const t = listTemplates().find((t) => t.id === id);
+  if (!t) throw new Error(`Unknown template "${id}"`);
+  settings.appealTemplate = id;
+  saveSettings();
+  return t;
+}));
+ipcMain.handle('appeal:preview', wrap(async (id) => {
+  const context = {
+    title: 'Community Guidelines violation',
+    text: 'Your LIVE was restricted for 30 days',
+    streamDate: new Date().toISOString().split('T')[0],
+    streamTime: new Date().toLocaleTimeString('en-US', { hour12: false }),
+    accountHandle: account?.username || 'your_handle',
+  };
+  return renderTemplate(id || settings.appealTemplate || 'reddit-factual', context);
+}));
 
 // Opens TikTok's own restriction page for one notice so the user can read it
 // and file the appeal there. The URL comes from our stored copy of the notice,

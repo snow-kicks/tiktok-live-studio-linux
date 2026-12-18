@@ -384,6 +384,17 @@ function wire() {
   api.onAvisos(renderAvisos);
   $('avisos-refresh').addEventListener('click', (e) => act(e.target, async () => renderAvisos(await api.avisosRefresh())));
   api.onRestrictionAlarm(showRestrictionAlert);
+  api.onAutoAppeal((result) => {
+    const el = document.querySelector('.restriction-appeal-note');
+    if (!el) return;
+    if (result.success) {
+      el.textContent = `Auto-appeal sent successfully using template "${result.template}". TikTok typically responds within 4-7 business days.`;
+      el.style.color = 'var(--ok)';
+    } else {
+      el.textContent = `Auto-appeal could not be submitted (${result.reason}). Use the Appeal button to file manually.`;
+      el.style.color = 'var(--warn)';
+    }
+  });
   api.onPlugins((snap) => pluginUi.render(snap));
   api.onSetup((r) => {
     const el = $('setup-status');

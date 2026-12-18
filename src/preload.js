@@ -50,4 +50,8 @@ contextBridge.exposeInMainWorld('ls', {
   onPlugins: on('plugins'),
   onAvisos: on('avisos'),
   onRestrictionAlarm: on('restriction-alarm'),
+  onAutoAppeal: on('auto-appeal'),
+  appealTemplates: () => call('appeal:templates'),
+  appealSetTemplate: (id) => call('appeal:set-template', id),
+  appealPreview: (id) => call('appeal:preview', id),
 });
